@@ -5,6 +5,8 @@ This directory contains the code that wraps `libnethogs` into a python module.
 Install dependencies:
 ``` bash
 apt-get install build-essential libncurses5-dev libpcap-dev pybind11-dev
+# openSUSE:
+zypper install gcc gcc-c++ make ncurses-devel libpcap-devel python3-pybind11-devel
 ```
 All the code is compiled through the [pybind11 setuptools building system](https://pybind11.readthedocs.io/en/stable/compiling.html). So to build and install you just need to do:
 ``` bash
