@@ -39,6 +39,10 @@ Nethogs depends on `ncurses` for the text-based interface and `libpcap` for user
 
     yum install gcc-c++ libpcap-devel.x86_64 libpcap.x86_64 "ncurses*"
 
+#### openSUSE
+
+    zypper install gcc-c++ libpcap-devel ncurses-devel
+
 #### Getting the source
 
 The master branch is intended to be stable at all times:
