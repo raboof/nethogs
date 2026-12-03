@@ -27,11 +27,16 @@
  * quickly, too :) */
 
 #include "nethogs.h"
+#include <memory>
+#include <string>
 
 struct prg_node {
   long inode;
   pid_t pid;
-  std::string cmdline;
+  /* shared by all sockets of a process */
+  std::shared_ptr<const std::string> cmdline;
+  /* last garbage collection cycle in which the socket was seen open */
+  unsigned long seen;
 };
 
 struct prg_node *findPID(unsigned long inode);

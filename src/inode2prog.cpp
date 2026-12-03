@@ -161,6 +161,21 @@ std::string getcmdline(pid_t pid) {
   return cmdline;
 }
 
+/* one copy of each process's command line, however many sockets it has */
+static std::map<pid_t, std::weak_ptr<const std::string>> cmdlines;
+static unsigned long gc_cycle = 0;
+
+static std::shared_ptr<const std::string> shared_cmdline(pid_t pid) {
+  std::string current = getcmdline(pid);
+  std::shared_ptr<const std::string> cached = cmdlines[pid].lock();
+
+  if (!cached || *cached != current) {
+    cached = std::make_shared<const std::string>(std::move(current));
+    cmdlines[pid] = cached;
+  }
+  return cached;
+}
+
 void setnode(unsigned long inode, pid_t pid) {
   prg_node *current_value = inodeproc[inode];
 
@@ -168,11 +183,13 @@ void setnode(unsigned long inode, pid_t pid) {
     prg_node *newnode = new prg_node;
     newnode->inode = inode;
     newnode->pid = pid;
-    newnode->cmdline = getcmdline(pid);
+    newnode->cmdline = shared_cmdline(pid);
 
     inodeproc[inode] = newnode;
     delete current_value;
+    current_value = newnode;
   }
+  current_value->seen = gc_cycle;
 }
 
 void get_info_by_linkname(const char *pid, const char *linkname) {
@@ -233,26 +250,8 @@ static quad_t get_ms() {
   return static_cast<quad_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
 }
 
-static void get_pids(std::set<pid_t> *pids) {
-  DIR *proc = opendir("/proc");
-  if (proc == 0) {
-    std::cerr << "Error reading /proc, needed to get pid set" << std::endl;
-    exit(1);
-  }
-  dirent *entry;
-
-  while ((entry = readdir(proc))) {
-    if (entry->d_type != DT_DIR)
-      continue;
-
-    if (!is_number(entry->d_name))
-      continue;
-
-    pids->insert(str2int(entry->d_name));
-  }
-  closedir(proc);
-}
-
+/* drops every socket that is no longer open, including those of processes that
+ * are still running */
 void garbage_collect_inodeproc() {
   static quad_t last_ms = 0;
   quad_t start_ms = 0;
@@ -264,27 +263,31 @@ void garbage_collect_inodeproc() {
     }
   }
 
-  std::set<pid_t> pids;
-  get_pids(&pids);
-  if (pids.size() == 0) {
-    return;
-  }
+  ++gc_cycle;
+  reread_mapping();
 
   for (std::map<unsigned long, prg_node *>::iterator it = inodeproc.begin();
        it != inodeproc.end();) {
-    if (!it->second || pids.find(it->second->pid) != pids.end()) {
+    if (it->second && it->second->seen == gc_cycle) {
       ++it;
       continue;
     }
 
-    if (bughuntmode) {
+    if (it->second && bughuntmode) {
       std::cout << "GC prg_node (inode=" << it->first
                 << ", pid=" << it->second->pid
-                << ", cmdline=" << it->second->cmdline.c_str() << ")"
+                << ", cmdline=" << it->second->cmdline->c_str() << ")"
                 << std::endl;
     }
     delete it->second;
     inodeproc.erase(it++);
+  }
+
+  for (auto it = cmdlines.begin(); it != cmdlines.end();) {
+    if (it->second.expired())
+      it = cmdlines.erase(it);
+    else
+      ++it;
   }
 
   if (bughuntmode) {

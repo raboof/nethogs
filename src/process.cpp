@@ -273,7 +273,7 @@ Process *getProcess(unsigned long inode, const char *devicename) {
   }
 
   // extract program name and command line from data read from cmdline file
-  const char *prgname = node->cmdline.c_str();
+  const char *prgname = node->cmdline->c_str();
   const char *cmdline = prgname + strlen(prgname) + 1;
 
   Process *newproc = new Process(inode, devicename, prgname, cmdline);
@@ -439,4 +439,10 @@ void remove_timed_out_processes() {
   }
 }
 
-void garbage_collect_processes() { garbage_collect_inodeproc(); }
+void garbage_collect_processes() {
+  /* the connection tables only ever grow; the next refresh repopulates them
+   * with what is currently open */
+  conninode_tcp.clear();
+  conninode_udp.clear();
+  garbage_collect_inodeproc();
+}
