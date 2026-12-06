@@ -75,6 +75,9 @@ garbage collection period in number of refresh. default is 50.
 \fB-P\fP
 Show only processes with the specified pid(s).
 .TP
+\fB-G\fP, \fB--grant-capabilities\fP
+(root) grant the capabilities needed for unprivileged use to the nethogs executable, then exit.
+.TP
 \fB-f\fP
 EXPERIMENTAL: specify string pcap filter (like tcpdump). This may be removed or changed in a future version.
 .TP
@@ -115,13 +118,27 @@ capabilities. Additionally, to display process names,
 and
 .I cap_sys_ptrace
 capabilities are required.
-These can be set on the executable by using the
+On Linux these capabilities are stored on the executable itself (in its
+.I security.capability
+extended attribute). Grant them once as root with the built-in
+.B --grant-capabilities
+option, which does the same thing that
+.BR setcap (8)
+does (it calls the libcap API directly):
+.PP
+.in +4n
+.EX
+sudo nethogs --grant-capabilities
+.EE
+.in
+After that, an unprivileged user can run nethogs without root.
+Alternatively, they can be set manually by using the
 .BR setcap (8)
 command, as follows:
 .PP
 .in +4n
 .EX
-sudo setcap "cap_net_admin,cap_net_raw,cap_dac_read_search,cap_sys_ptrace+pe" /usr/local/sbin/nethogs
+sudo setcap "cap_net_admin,cap_net_raw,cap_dac_read_search,cap_sys_ptrace+ep" /usr/local/sbin/nethogs
 .EE
 .in
 .SH "Notes"

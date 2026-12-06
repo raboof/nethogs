@@ -29,15 +29,15 @@ https://github.com/raboof/nethogs/releases
 
 ### Building from source
 
-Nethogs depends on `ncurses` for the text-based interface and `libpcap` for user-level packet capture. So you need to install both **development libraries** before building nethogs. 
+Nethogs depends on `ncurses` for the text-based interface and `libpcap` for user-level packet capture. So you need to install both **development libraries** before building nethogs. On Linux it also links against `libcap` (for the `--grant-capabilities` option; see "Running without root" below), so install that development library too.
 
 #### Debian/Ubuntu
 
-    apt-get install build-essential libncurses5-dev libpcap-dev
+    apt-get install build-essential libncurses5-dev libpcap-dev libcap-dev
 
 #### Yum-based distro's
 
-    yum install gcc-c++ libpcap-devel.x86_64 libpcap.x86_64 "ncurses*"
+    yum install gcc-c++ libpcap-devel.x86_64 libpcap.x86_64 libcap-devel "ncurses*"
 
 #### Getting the source
 
@@ -93,9 +93,15 @@ ignored.
 
 #### Running without root
 
-In order to be run by a non-root user, nethogs needs the `cap_net_admin` and `cap_net_raw` capabilities; additionally, to read and display process names, `cap_dac_read_search` and `cap_sys_ptrace` capabilities are required. These can be set on the executable by using the `setcap` command, as follows:
+In order to be run by a non-root user, nethogs needs the `cap_net_admin` and `cap_net_raw` capabilities; additionally, to read and display process names, `cap_dac_read_search` and `cap_sys_ptrace` capabilities are required.
 
-    sudo setcap "cap_net_admin,cap_net_raw,cap_dac_read_search,cap_sys_ptrace+pe" /usr/local/sbin/nethogs
+On Linux these capabilities are stored on the executable itself (in its `security.capability` extended attribute). Grant them once as root with the built-in `--grant-capabilities` option, which does exactly what `setcap` does (it calls the libcap API directly):
+
+    sudo nethogs --grant-capabilities
+
+After that, an unprivileged user can run nethogs without root. If you prefer to configure this yourself (or the executable is not on a file system that supports extended attributes), you can set the capabilities manually with the `setcap` command instead, as follows:
+
+    sudo setcap "cap_net_admin,cap_net_raw,cap_dac_read_search,cap_sys_ptrace+ep" /usr/local/sbin/nethogs
 
 Coding standards
 ----------------
