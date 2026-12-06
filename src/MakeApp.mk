@@ -11,6 +11,15 @@ OBJS=packet.o connection.o process.o decpcap.o cui.o inode2prog.o conninode.o de
 
 NCURSES_LIBS?=-lncurses
 
+# libcap is only needed on Linux, for --grant-capabilities (see the
+# "Running as non-root" section of the README).
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Linux)
+LIBCAP_LIBS?=-lcap
+else
+LIBCAP_LIBS?=
+endif
+
 .PHONY: check uninstall
 check:
 	@echo "Not implemented"
@@ -27,7 +36,7 @@ uninstall:
 	rm $(DESTDIR)$(sbin)/nethogs || true
 
 nethogs: main.cpp nethogs.cpp $(OBJS)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) main.cpp $(OBJS) -o nethogs -lpcap -lm ${NCURSES_LIBS} -DVERSION=\"$(VERSION)\"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) main.cpp $(OBJS) -o nethogs -lpcap -lm ${NCURSES_LIBS} ${LIBCAP_LIBS} -DVERSION=\"$(VERSION)\"
 nethogs_testsum: nethogs_testsum.cpp $(OBJS)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) nethogs_testsum.cpp $(OBJS) -o nethogs_testsum -lpcap -lm ${NCURSES_LIBS} -DVERSION=\"$(VERSION)\"
 

@@ -7,12 +7,10 @@
 
 #ifdef __linux__
 #include <errno.h>
-#include <linux/capability.h>
 #include <linux/limits.h>
 #include <string.h>
+#include <sys/capability.h> /* libcap: cap_from_text, cap_set_file, cap_get_file, cap_to_text, cap_free */
 #include <sys/types.h>
-#include <sys/wait.h>
-#include <sys/xattr.h>
 #include <unistd.h>
 #endif
 
@@ -35,7 +33,7 @@ static void help(bool iserror) {
   // output << "usage: nethogs [-V] [-b] [-d seconds] [-t] [-p] [-f (eth|ppp))]
   // [device [device [device ...]]]\n";
   output << "usage: nethogs [-V] [-h] [-x] [-d seconds] [-v mode] [-c count] "
-            "[-t] [-p] [-s] [-a] [-l] [-f filter] [-C] [-b] [-P pid] "
+            "[-t] [-p] [-s] [-a] [-l] [-f filter] [-C] [-b] [-P pid] [-G] "
             "[device [device [device ...]]]\n";
   output << "		-V : prints version.\n";
   output << "		-h : prints this help.\n";
@@ -64,6 +62,9 @@ static void help(bool iserror) {
   output << "		device : device(s) to monitor. default is all "
             "interfaces up and running excluding loopback\n";
   output << "		-P : Show only processes.\n";
+  output << "		-G, --grant-capabilities : (root) grant the capabilities "
+            "needed for unprivileged use to the nethogs executable, then "
+            "exit.\n";
   output << std::endl;
   output << "When nethogs is running, press:\n";
   output << " q: quit\n";
@@ -75,102 +76,71 @@ static void help(bool iserror) {
             " MB/s, GB/s) mode\n";
 }
 
-/* The capabilities nethogs needs in order to run as an unprivileged
- * user: open live captures (cap_net_admin, cap_net_raw) and read
- * /proc entries of processes owned by other users (cap_dac_read_search,
- * cap_sys_ptrace). See the README ("Running as non-root").
- */
 #ifdef __linux__
-#define NETHOGS_CAP_DAC_READ_SEARCH 2
-#define NETHOGS_CAP_NET_ADMIN 12
-#define NETHOGS_CAP_NET_RAW 13
-#define NETHOGS_CAP_SYS_PTRACE 19
-
-/* Check whether the required capabilities (permitted and effective) are
- * already set on the executable's "security.capability" xattr. The xattr
- * is laid out (see VFS_CAP_* in <linux/capability.h>) as:
- *   u32 magic (revision + flags, incl. VFS_CAP_FLAGS_EFFECTIVE)
- *   { u32 permitted; u32 inheritable; } data[N];
- * All four capabilities are < 32, so data[0].permitted (offset 4) is all
- * we need to look at.
+/*
+ * Grant the capabilities nethogs needs in order to run as an unprivileged
+ * user - open live captures (cap_net_admin, cap_net_raw) and read /proc
+ * entries of processes owned by other users (cap_dac_read_search,
+ * cap_sys_ptrace) - to its own executable.
+ *
+ * This performs the same operation that setcap(8) does, but using the
+ * libcap API directly (cap_from_text + cap_set_file) instead of shelling
+ * out: the capability set is stored persistently in the executable's
+ * "security.capability" extended attribute. A single invocation is enough.
+ *
+ * This is an explicit, opt-in root action: granting capabilities widens
+ * the permissions of the nethogs binary, so it should be something root
+ * deliberately chooses to do rather than something that just happens.
  */
-static bool nethogs_caps_are_set(const char *path) {
-  unsigned char buf[32];
-  ssize_t len = getxattr(path, "security.capability", buf, sizeof(buf));
-  if (len < 8)
-    return false;
-  unsigned int magic;
-  memcpy(&magic, buf, 4);
-  unsigned int revision =
-      (magic & VFS_CAP_REVISION_MASK) >> VFS_CAP_REVISION_SHIFT;
-  if (revision < 1 || revision > 3)
-    return false;
-  if ((magic & VFS_CAP_FLAGS_EFFECTIVE) == 0)
-    return false;
-  unsigned int permitted;
-  memcpy(&permitted, buf + 4, 4); /* data[0].permitted */
-  unsigned int needed = (1u << NETHOGS_CAP_DAC_READ_SEARCH) |
-                        (1u << NETHOGS_CAP_NET_ADMIN) |
-                        (1u << NETHOGS_CAP_NET_RAW) |
-                        (1u << NETHOGS_CAP_SYS_PTRACE);
-  return (permitted & needed) == needed;
-}
-
-/* Grant nethogs' required capabilities to its own executable so that
- * it can later be run by an unprivileged user. Only runs when we are
- * root (or otherwise able to write the xattr); the setcap(8) command
- * from libcap2-bin is used. This is a no-op if the capabilities are
- * already set.
- */
-static void ensure_capabilities() {
-  if (geteuid() != 0)
-    return;
+static void grant_capabilities() {
+  if (geteuid() != 0) {
+    fprintf(stderr,
+            "nethogs: --grant-capabilities must be run as root\n"
+            "        (e.g. 'sudo nethogs --grant-capabilities')\n");
+    exit(EXIT_FAILURE);
+  }
 
   char selfpath[PATH_MAX];
   ssize_t len = readlink("/proc/self/exe", selfpath, sizeof(selfpath) - 1);
   if (len <= 0 || (size_t)len >= sizeof(selfpath)) {
     fprintf(stderr,
-            "nethogs: could not determine the executable path, "
-            "skipping automatic capabilities setup\n");
-    return;
+            "nethogs: could not determine the path of the executable\n");
+    exit(EXIT_FAILURE);
   }
   selfpath[len] = '\0';
 
-  if (nethogs_caps_are_set(selfpath))
-    return;
+  static const char *caps =
+      "cap_net_admin,cap_net_raw,cap_dac_read_search,cap_sys_ptrace+ep";
 
-  pid_t pid = fork();
-  if (pid < 0) {
-    fprintf(stderr, "nethogs: fork() failed: %s\n", strerror(errno));
-    return;
-  }
-  if (pid == 0) {
-    execlp("setcap", "setcap",
-           "cap_net_admin,cap_net_raw,cap_dac_read_search,cap_sys_ptrace+ep",
-           selfpath, (char *)NULL);
-    fprintf(stderr, "nethogs: setcap: %s\n", strerror(errno));
-    _exit(127);
+  cap_t cap_d = cap_from_text(caps);
+  if (cap_d == NULL) {
+    fprintf(stderr, "nethogs: cap_from_text: %s\n", strerror(errno));
+    exit(EXIT_FAILURE);
   }
 
-  int status = 0;
-  if (waitpid(pid, &status, 0) < 0) {
-    fprintf(stderr, "nethogs: waitpid() failed: %s\n", strerror(errno));
-    return;
-  }
-  if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+  if (cap_set_file(selfpath, cap_d) != 0) {
     fprintf(stderr,
-            "nethogs: set cap_net_admin,cap_net_raw,cap_dac_read_search,"
-            "cap_sys_ptrace+ep on %s\n"
-            "        it can now also be run by an unprivileged user\n",
-            selfpath);
-  } else {
-    fprintf(stderr,
-            "nethogs: failed to set capabilities on %s\n"
-            "        set them manually, e.g.:\n"
-            "        sudo setcap cap_net_admin,cap_net_raw,"
-            "cap_dac_read_search,cap_sys_ptrace+ep %s\n",
-            selfpath, selfpath);
+            "nethogs: failed to set capabilities on %s: %s\n"
+            "        (the file system must support extended attributes)\n",
+            selfpath, strerror(errno));
+    cap_free(cap_d);
+    exit(EXIT_FAILURE);
   }
+  cap_free(cap_d);
+
+  cap_t cap_now = cap_get_file(selfpath);
+  if (cap_now != NULL) {
+    char *text = cap_to_text(cap_now, NULL);
+    if (text != NULL) {
+      fprintf(stderr, "nethogs: granted [%s] on %s\n", text, selfpath);
+      cap_free(text);
+    }
+    cap_free(cap_now);
+  }
+
+  fprintf(stderr,
+          "nethogs: nethogs can now also be run by an unprivileged user.\n");
+  exit(EXIT_SUCCESS);
 }
 #endif
 
@@ -255,8 +225,14 @@ int main(int argc, char **argv) {
   char *filter = NULL;
   int garbage_collection_period = 50;
 
+  bool grant_caps = false;
+  static const struct option long_opts[] = {
+      {"grant-capabilities", no_argument, NULL, 'G'},
+      {NULL, 0, NULL, 0},
+  };
   int opt;
-  while ((opt = getopt(argc, argv, "Vhxtpsd:v:c:laf:Cbg:P:")) != -1) {
+  while ((opt = getopt_long(argc, argv, "Vhxtpsd:v:c:laf:Cbg:P:G", long_opts,
+                            NULL)) != -1) {
     switch (opt) {
     case 'V':
       versiondisplay();
@@ -307,10 +283,23 @@ int main(int argc, char **argv) {
     case 'P':
       pidsToWatch.insert((pid_t)atoi(optarg));
       break;
+    case 'G':
+      grant_caps = true;
+      break;
     default:
       help(true);
       exit(EXIT_FAILURE);
     }
+  }
+
+  if (grant_caps) {
+#ifdef __linux__
+    grant_capabilities(); /* grants the capabilities and exits */
+#else
+    fprintf(stderr,
+            "nethogs: --grant-capabilities is only supported on Linux\n");
+    exit(EXIT_FAILURE);
+#endif
   }
 
   process_init();
@@ -325,10 +314,6 @@ int main(int argc, char **argv) {
 #endif
   // on Linux, we can run as non-root given the cap_net_admin, cap_net_raw,
   // cap_dac_read_search and cap_sys_ptrace capabilities
-#ifdef __linux__
-  if (geteuid() == 0)
-    ensure_capabilities();
-#endif
 
   // use the Self-Pipe trick to interrupt the select() in the main loop
   self_pipe = create_self_pipe();
@@ -398,11 +383,11 @@ int main(int argc, char **argv) {
       fprintf(stderr,
               "To run nethogs without being root, you need to enable "
               "capabilities on the program (cap_net_admin, cap_net_raw, "
-              "cap_dac_read_search, cap_sys_ptrace). "
-              "Running it once as root does this automatically, or set "
-              "them manually:\n"
-              "  sudo setcap cap_net_admin,cap_net_raw,cap_dac_read_search,"
-              "cap_sys_ptrace+ep <path-to-nethogs>\n");
+              "cap_dac_read_search, cap_sys_ptrace). Do this once as "
+              "root:\n"
+              "  sudo nethogs --grant-capabilities\n"
+              "  (or manually: sudo setcap cap_net_admin,cap_net_raw,"
+              "cap_dac_read_search,cap_sys_ptrace+ep <path-to-nethogs>)\n");
     forceExit(false, "Error opening pcap handlers for all devices.\n");
   }
 
