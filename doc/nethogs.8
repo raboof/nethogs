@@ -115,7 +115,12 @@ capabilities. Additionally, to display process names,
 and
 .I cap_sys_ptrace
 capabilities are required.
-These can be set on the executable by using the
+On Linux these capabilities are set on the executable automatically the first time
+.B nethogs
+is started as root, so after a single
+.BR "sudo nethogs "
+run it can also be started by an unprivileged user.
+Alternatively, they can be set manually by using the
 .BR setcap (8)
 command, as follows:
 .PP

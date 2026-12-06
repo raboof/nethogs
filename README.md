@@ -93,7 +93,9 @@ ignored.
 
 #### Running without root
 
-In order to be run by a non-root user, nethogs needs the `cap_net_admin` and `cap_net_raw` capabilities; additionally, to read and display process names, `cap_dac_read_search` and `cap_sys_ptrace` capabilities are required. These can be set on the executable by using the `setcap` command, as follows:
+In order to be run by a non-root user, nethogs needs the `cap_net_admin` and `cap_net_raw` capabilities; additionally, to read and display process names, `cap_dac_read_search` and `cap_sys_ptrace` capabilities are required.
+
+On Linux these capabilities are set on the executable automatically the first time nethogs is started as root (it grants them to its own binary using `setcap`), so after a single `sudo nethogs` run it can also be started by an unprivileged user. If you prefer to configure this yourself (or the automatic setup is not possible, e.g. the executable is not on a file system supporting extended attributes), you can set the capabilities manually with the `setcap` command, as follows:
 
     sudo setcap "cap_net_admin,cap_net_raw,cap_dac_read_search,cap_sys_ptrace+pe" /usr/local/sbin/nethogs
 
