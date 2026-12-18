@@ -69,7 +69,8 @@ typedef void (*NethogsMonitorCallback)(int action,
  * that of tcpdump(1); for full details, see the man page for pcap-filter(7).
  * Note that this is EXPERIMENTAL, and may be removed or changed in a future
  * version.
- * @param to_ms: <insert documentation>
+ * @param to_ms libpcap packet buffer timeout in milliseconds for live
+ * captures. Use a positive value. This does not set the reporting interval.
  */
 
 NETHOGS_DSO_VISIBLE int nethogsmonitor_loop(NethogsMonitorCallback cb,
